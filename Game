@@ -1,0 +1,826 @@
+using UnityEngine;
+
+public class PlayerController : MonoBehaviour
+{
+    public float speed = 6f;
+    public float mouseSensitivity = 3f;
+    public Transform cameraPivot;
+
+    float yRotation = 0f;
+
+    void Update()
+    {
+        // Movement
+        float h = Input.GetAxis("Horizontal");
+        float v = Input.GetAxis("Vertical");
+
+        Vector3 move = transform.forward * v + transform.right * h;
+        transform.position += move * speed * Time.deltaTime;
+
+        // Mouse look
+        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity * 100f * Time.deltaTime;
+        float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity * 100f * Time.deltaTime;
+
+        yRotation -= mouseY;
+        yRotation = Mathf.Clamp(yRotation, -60f, 60f);
+
+        cameraPivot.localRotation = Quaternion.Euler(yRotation, 0f, 0f);
+        transform.Rotate(Vector3.up * mouseX);
+    }
+}
+using UnityEngine;
+
+public class Gun : MonoBehaviour
+{
+    public Camera cam;
+    public float range = 100f;
+
+    void Update()
+    {
+        if (Input.GetMouseButtonDown(0))
+        {
+            Shoot();
+        }
+    }
+
+    void Shoot()
+    {
+        RaycastHit hit;
+        if (Physics.Raycast(cam.transform.position, cam.transform.forward, out hit, range))
+        {
+            Debug.Log("Hit: " + hit.transform.name);
+        }
+    }
+}
+using UnityEngine;
+
+public class GravityFlip : MonoBehaviour
+{
+    public float flipCooldown = 3f;
+    float timer;
+
+    void Update()
+    {
+        timer -= Time.deltaTime;
+
+        if (Input.GetKeyDown(KeyCode.F) && timer <= 0)
+        {
+            Physics.gravity = -Physics.gravity;
+            timer = flipCooldown;
+        }
+    }
+}
+Scripts/
+├── Core/
+│   ├── GameManager.cs
+│   ├── InputManager.cs
+│   └── StateMachine.cs
+├── Player/
+│   ├── PlayerController.cs
+│   ├── PlayerMotor.cs
+│   ├── PlayerCamera.cs
+│   ├── PlayerCombat.cs
+│   └── PlayerStats.cs
+├── Weapons/
+│   ├── WeaponBase.cs
+│   ├── Rifle.cs
+│   └── Projectile.cs
+├── AI/
+│   ├── EnemyController.cs
+│   └── EnemyStateMachine.cs
+├── World/
+│   ├── GravityZone.cs
+│   └── Destructible.cs
+using UnityEngine;
+
+public class InputManager : MonoBehaviour
+{
+    public static InputManager Instance;
+
+    public Vector2 Move { get; private set; }
+    public Vector2 Look { get; private set; }
+    public bool Fire { get; private set; }
+    public bool Jump { get; private set; }
+
+    void Awake()
+    {
+        if (Instance == null) Instance = this;
+        else Destroy(gameObject);
+    }
+
+    void Update()
+    {
+        Move = new Vector2(
+            Input.GetAxisRaw("Horizontal"),
+            Input.GetAxisRaw("Vertical")
+        );
+
+        Look = new Vector2(
+            Input.GetAxis("Mouse X"),
+            Input.GetAxis("Mouse Y")
+        );
+
+        Fire = Input.GetMouseButton(0);
+        Jump = Input.GetKeyDown(KeyCode.Space);
+    }
+}
+using UnityEngine;
+
+[RequireComponent(typeof(Rigidbody))]
+public class PlayerMotor : MonoBehaviour
+{
+    public float moveSpeed = 8f;
+    public float jumpForce = 7f;
+    public LayerMask groundMask;
+
+    Rigidbody rb;
+    bool grounded;
+
+    void Awake()
+    {
+        rb = GetComponent<Rigidbody>();
+        rb.freezeRotation = true;
+    }
+
+    void FixedUpdate()
+    {
+        Move();
+        CheckGround();
+    }
+
+    void Move()
+    {
+        Vector2 input = InputManager.Instance.Move;
+        Vector3 dir = transform.forward * input.y + transform.right * input.x;
+        Vector3 velocity = dir.normalized * moveSpeed;
+        velocity.y = rb.velocity.y;
+
+        rb.velocity = velocity;
+    }
+
+    void CheckGround()
+    {
+        grounded = Physics.Raycast(transform.position, Vector3.down, 1.2f, groundMask);
+
+        if (grounded && InputManager.Instance.Jump)
+        {
+            rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
+        }
+    }
+}
+using UnityEngine;
+
+public class PlayerCamera : MonoBehaviour
+{
+    public Transform target;
+    public float sensitivity = 3f;
+    public float distance = 4f;
+    public float height = 1.5f;
+
+    float yaw;
+    float pitch;
+
+    void LateUpdate()
+    {
+        Vector2 look = InputManager.Instance.Look;
+
+        yaw += look.x * sensitivity;
+        pitch -= look.y * sensitivity;
+        pitch = Mathf.Clamp(pitch, -35f, 60f);
+
+        Quaternion rot = Quaternion.Euler(pitch, yaw, 0f);
+        Vector3 offset = rot * new Vector3(0, 0, -distance);
+
+        transform.position = target.position + Vector3.up * height + offset;
+        transform.rotation = rot;
+
+        target.rotation = Quaternion.Euler(0, yaw, 0);
+    }
+}
+using UnityEngine;
+
+public abstract class WeaponBase : MonoBehaviour
+{
+    public float fireRate = 0.1f;
+    public int damage = 20;
+    public float range = 100f;
+
+    protected float timer;
+
+    public virtual void Update()
+    {
+        timer -= Time.deltaTime;
+        if (InputManager.Instance.Fire && timer <= 0)
+        {
+            Fire();
+            timer = fireRate;
+        }
+    }
+
+    protected abstract void Fire();
+}
+using UnityEngine;
+
+public class Rifle : WeaponBase
+{
+    public Camera cam;
+
+    protected override void Fire()
+    {
+        RaycastHit hit;
+        if (Physics.Raycast(cam.transform.position, cam.transform.forward, out hit, range))
+        {
+            if (hit.collider.TryGetComponent(out PlayerStats stats))
+            {
+                stats.TakeDamage(damage);
+            }
+
+            Debug.DrawLine(cam.transform.position, hit.point, Color.red, 0.1f);
+        }
+    }
+}
+using UnityEngine;
+
+public class PlayerStats : MonoBehaviour
+{
+    public int maxHealth = 100;
+    public int currentHealth;
+
+    void Awake()
+    {
+        currentHealth = maxHealth;
+    }
+
+    public void TakeDamage(int amount)
+    {
+        currentHealth -= amount;
+
+        if (currentHealth <= 0)
+            Die();
+    }
+
+    void Die()
+    {
+        Debug.Log(gameObject.name + " eliminated");
+        Destroy(gameObject);
+    }
+}
+using UnityEngine;
+
+public class EnemyController : MonoBehaviour
+{
+    public Transform target;
+    public float speed = 4f;
+    public float attackRange = 15f;
+
+    void Update()
+    {
+        float dist = Vector3.Distance(transform.position, target.position);
+
+        if (dist > attackRange)
+        {
+            MoveToTarget();
+        }
+        else
+        {
+            Attack();
+        }
+    }
+
+    void MoveToTarget()
+    {
+        Vector3 dir = (target.position - transform.position).normalized;
+        transform.position += dir * speed * Time.deltaTime;
+        transform.LookAt(target);
+    }
+
+    void Attack()
+    {
+        // plug weapon logic here
+    }
+}
+using UnityEngine;
+
+public class GravityZone : MonoBehaviour
+{
+    public Vector3 gravityDirection = Vector3.down;
+    public float gravityStrength = 20f;
+
+    void OnTriggerStay(Collider other)
+    {
+        if (other.attachedRigidbody)
+        {
+            other.attachedRigidbody.AddForce(
+                gravityDirection.normalized * gravityStrength,
+                ForceMode.Acceleration
+            );
+        }
+    }
+}
+using UnityEngine;
+using System.Collections.Generic;
+
+public class GameManager : MonoBehaviour
+{
+    public static GameManager Instance;
+    public List<PlayerStats> players = new();
+
+    void Awake()
+    {
+        Instance = this;
+    }
+
+    void Update()
+    {
+        players.RemoveAll(p => p == null);
+
+        if (players.Count <= 1)
+        {
+            EndMatch();
+        }
+    }
+
+    void EndMatch()
+    {
+        Debug.Log("Match over");
+        Time.timeScale = 0f;
+    }
+}
+Input → Command → Simulation Tick → State Update → Render
+using UnityEngine;
+using System;
+
+public class TickManager : MonoBehaviour
+{
+    public static TickManager Instance;
+
+    public const int TICK_RATE = 60;
+    float tickTimer;
+
+    public event Action OnTick;
+
+    void Awake()
+    {
+        Instance = this;
+    }
+
+    void Update()
+    {
+        tickTimer += Time.deltaTime;
+        float tickInterval = 1f / TICK_RATE;
+
+        while (tickTimer >= tickInterval)
+        {
+            tickTimer -= tickInterval;
+            OnTick?.Invoke();
+        }
+    }
+}
+public struct InputCommand
+{
+    public int tick;
+    public float moveX;
+    public float moveY;
+    public bool jump;
+    public bool fire;
+}
+using System.Collections.Generic;
+
+public class CommandBuffer
+{
+    Dictionary<int, InputCommand> buffer = new();
+
+    public void Add(InputCommand cmd)
+    {
+        buffer[cmd.tick] = cmd;
+    }
+
+    public bool TryGet(int tick, out InputCommand cmd)
+    {
+        return buffer.TryGetValue(tick, out cmd);
+    }
+}
+using UnityEngine;
+
+public class PlayerSimulation
+{
+    public Vector3 position;
+    public Vector3 velocity;
+    public bool grounded;
+
+    const float SPEED = 7f;
+    const float JUMP_FORCE = 8f;
+    const float GRAVITY = -20f;
+
+    public void Simulate(InputCommand cmd, float delta)
+    {
+        Vector3 move =
+            new Vector3(cmd.moveX, 0, cmd.moveY).normalized * SPEED;
+
+        velocity.x = move.x;
+        velocity.z = move.z;
+
+        if (grounded && cmd.jump)
+            velocity.y = JUMP_FORCE;
+
+        velocity.y += GRAVITY * delta;
+        position += velocity * delta;
+    }
+}
+using UnityEngine;
+
+public class PlayerEntity : MonoBehaviour
+{
+    public PlayerSimulation sim = new();
+    CommandBuffer commandBuffer = new();
+
+    int currentTick;
+
+    void Start()
+    {
+        sim.position = transform.position;
+        TickManager.Instance.OnTick += OnTick;
+    }
+
+    void OnDestroy()
+    {
+        TickManager.Instance.OnTick -= OnTick;
+    }
+
+    public void SubmitCommand(InputCommand cmd)
+    {
+        commandBuffer.Add(cmd);
+    }
+
+    void OnTick()
+    {
+        if (commandBuffer.TryGet(currentTick, out var cmd))
+        {
+            sim.Simulate(cmd, 1f / TickManager.TICK_RATE);
+        }
+
+        transform.position = sim.position;
+        currentTick++;
+    }
+}
+using UnityEngine;
+
+[CreateAssetMenu(menuName = "Ability")]
+public class AbilityData : ScriptableObject
+{
+    public float cooldown;
+    public float duration;
+
+    public virtual void Activate(PlayerEntity player) {}
+}
+using UnityEngine;
+
+[CreateAssetMenu(menuName = "Ability/GravityFlip")]
+public class GravityFlipAbility : AbilityData
+{
+    public override void Activate(PlayerEntity player)
+    {
+        Physics.gravity = -Physics.gravity;
+    }
+}
+using UnityEngine;
+using System.Collections.Generic;
+
+public class AbilityController : MonoBehaviour
+{
+    public List<AbilityData> abilities = new();
+    Dictionary<AbilityData, float> cooldowns = new();
+
+    void Update()
+    {
+        foreach (var a in abilities)
+            cooldowns[a] -= Time.deltaTime;
+
+        if (Input.GetKeyDown(KeyCode.Alpha1))
+            TryUse(abilities[0]);
+    }
+
+    void TryUse(AbilityData ability)
+    {
+        if (!cooldowns.ContainsKey(ability) || cooldowns[ability] <= 0)
+        {
+            ability.Activate(GetComponent<PlayerEntity>());
+            cooldowns[ability] = ability.cooldown;
+        }
+    }
+}
+using UnityEngine;
+
+[CreateAssetMenu(menuName = "Weapon")]
+public class WeaponDefinition : ScriptableObject
+{
+    public float fireRate;
+    public int damage;
+    public float spread;
+    public int pellets;
+}
+using UnityEngine;
+
+public class WeaponSimulator
+{
+    WeaponDefinition data;
+
+    public WeaponSimulator(WeaponDefinition def)
+    {
+        data = def;
+    }
+
+    public void Fire(Vector3 origin, Vector3 direction)
+    {
+        for (int i = 0; i < data.pellets; i++)
+        {
+            Vector3 spreadDir =
+                Quaternion.Euler(
+                    Random.Range(-data.spread, data.spread),
+                    Random.Range(-data.spread, data.spread),
+                    0) * direction;
+
+            if (Physics.Raycast(origin, spreadDir, out var hit, 200f))
+            {
+                if (hit.collider.TryGetComponent(out Health h))
+                    h.ApplyDamage(data.damage);
+            }
+        }
+    }
+}
+using UnityEngine;
+
+public class Health : MonoBehaviour
+{
+    public int max = 100;
+    int current;
+
+    void Awake()
+    {
+        current = max;
+    }
+
+    public void ApplyDamage(int dmg)
+    {
+        current -= dmg;
+        if (current <= 0)
+            Die();
+    }
+
+    void Die()
+    {
+        Destroy(gameObject);
+    }
+}
+using UnityEngine;
+
+public class StormZone : MonoBehaviour
+{
+    public float shrinkRate = 2f;
+    public float damagePerSecond = 5f;
+
+    void Update()
+    {
+        transform.localScale -= Vector3.one * shrinkRate * Time.deltaTime;
+    }
+
+    void OnTriggerStay(Collider other)
+    {
+        if (other.TryGetComponent(out Health h))
+        {
+            h.ApplyDamage(Mathf.RoundToInt(damagePerSecond * Time.deltaTime));
+        }
+    }
+}
+using UnityEngine;
+
+public class BotBrain : MonoBehaviour
+{
+    PlayerEntity entity;
+
+    void Awake()
+    {
+        entity = GetComponent<PlayerEntity>();
+    }
+
+    void Update()
+    {
+        InputCommand cmd = new()
+        {
+            tick = Time.frameCount,
+            moveY = 1f,
+            fire = Random.value > 0.98f
+        };
+
+        entity.SubmitCommand(cmd);
+    }
+}
+Input Thread
+↓
+Command Buffer
+↓
+Simulation Tick (60 Hz)
+↓
+State Snapshot
+↓
+Render Interpolation (Unlocked FPS)
+using UnityEngine;
+
+public class HighPerfGameLoop : MonoBehaviour
+{
+    const float TICK_RATE = 1f / 60f;
+    float accumulator;
+
+    void Update()
+    {
+        accumulator += Time.unscaledDeltaTime;
+
+        while (accumulator >= TICK_RATE)
+        {
+            accumulator -= TICK_RATE;
+            SimulationTick();
+        }
+
+        RenderInterpolation(accumulator / TICK_RATE);
+    }
+
+    void SimulationTick()
+    {
+        SimulationWorld.Instance.Tick();
+    }
+
+    void RenderInterpolation(float alpha)
+    {
+        SimulationWorld.Instance.Interpolate(alpha);
+    }
+}
+using UnityEngine;
+
+public struct PlayerData
+{
+    public Vector3 position;
+    public Vector3 velocity;
+    public int health;
+    public bool grounded;
+}
+using UnityEngine;
+using System.Collections.Generic;
+
+public class SimulationWorld
+{
+    public static SimulationWorld Instance = new();
+
+    List<PlayerData> players = new();
+    List<Transform> renderers = new();
+
+    const float GRAVITY = -25f;
+    const float SPEED = 7.5f;
+
+    public void RegisterPlayer(Transform renderTransform)
+    {
+        players.Add(new PlayerData
+        {
+            position = renderTransform.position,
+            health = 100
+        });
+
+        renderers.Add(renderTransform);
+    }
+
+    public void Tick()
+    {
+        for (int i = 0; i < players.Count; i++)
+        {
+            var p = players[i];
+
+            p.velocity.y += GRAVITY * Time.fixedDeltaTime;
+            p.position += p.velocity * Time.fixedDeltaTime;
+
+            players[i] = p;
+        }
+    }
+
+    public void Interpolate(float alpha)
+    {
+        for (int i = 0; i < players.Count; i++)
+        {
+            renderers[i].position =
+                Vector3.Lerp(renderers[i].position, players[i].position, alpha);
+        }
+    }
+}
+using System.Collections.Generic;
+
+public class ObjectPool<T> where T : new()
+{
+    Stack<T> pool = new();
+
+    public T Get()
+    {
+        if (pool.Count > 0)
+            return pool.Pop();
+
+        return new T();
+    }
+
+    public void Return(T obj)
+    {
+        pool.Push(obj);
+    }
+}
+using UnityEngine;
+
+public struct BulletData
+{
+    public Vector3 position;
+    public Vector3 velocity;
+    public float lifetime;
+}
+using UnityEngine;
+using System.Collections.Generic;
+
+public class BulletSystem
+{
+    List<BulletData> bullets = new();
+    ObjectPool<BulletData> pool = new();
+
+    public void Fire(Vector3 pos, Vector3 dir)
+    {
+        bullets.Add(new BulletData
+        {
+            position = pos,
+            velocity = dir * 90f,
+            lifetime = 2f
+        });
+    }
+
+    public void Tick()
+    {
+        for (int i = bullets.Count - 1; i >= 0; i--)
+        {
+            var b = bullets[i];
+            b.position += b.velocity * Time.fixedDeltaTime;
+            b.lifetime -= Time.fixedDeltaTime;
+
+            if (b.lifetime <= 0)
+                bullets.RemoveAt(i);
+            else
+                bullets[i] = b;
+        }
+    }
+}
+using UnityEngine;
+using System.Collections.Generic;
+
+public class SpatialGrid
+{
+    Dictionary<Vector3Int, List<int>> grid = new();
+    const int CELL_SIZE = 10;
+
+    Vector3Int Cell(Vector3 pos) =>
+        new(
+            Mathf.FloorToInt(pos.x / CELL_SIZE),
+            Mathf.FloorToInt(pos.y / CELL_SIZE),
+            Mathf.FloorToInt(pos.z / CELL_SIZE)
+        );
+
+    public void Insert(int id, Vector3 pos)
+    {
+        var cell = Cell(pos);
+        if (!grid.ContainsKey(cell))
+            grid[cell] = new List<int>();
+
+        grid[cell].Add(id);
+    }
+}
+public struct InputSnapshot
+{
+    public float moveX;
+    public float moveY;
+    public bool fire;
+}
+public struct DamageEvent
+{
+    public int targetId;
+    public int amount;
+}
+using System.Collections.Generic;
+
+public class DamageSystem
+{
+    List<DamageEvent> queue = new();
+
+    public void Submit(DamageEvent e) => queue.Add(e);
+
+    public void Resolve(List<PlayerData> players)
+    {
+        for (int i = 0; i < queue.Count; i++)
+        {
+            var e = queue[i];
+            var p = players[e.targetId];
+            p.health -= e.amount;
+            players[e.targetId] = p;
+        }
+        queue.Clear();
+    }
+}
